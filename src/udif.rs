@@ -37,6 +37,8 @@ use atlas_fs_core::io::file::FileSource;
 use atlas_hfsplus::compression::lzfse_decode;
 
 mod lzma;
+mod write;
+pub use write::UdifTarget;
 
 /// Bytes per UDIF sector.
 const SECTOR: u64 = 512;
@@ -197,12 +199,28 @@ impl Cache {
     }
 }
 
+/// Facts about the file layout, kept for [`UdifTarget`].
+#[derive(Debug, Clone, Copy)]
+struct WriteFacts {
+    data_offset: u64,
+    data_end: u64,
+    /// Byte range of the property list.
+    xml: (u64, u64),
+    trailer_at: u64,
+    /// Any checksum type is set (trailer or a `mish` block).
+    checksummed: bool,
+    /// Some `mish` block has a data offset of its own.
+    mish_data_offset: bool,
+}
+
 /// The disk inside a UDIF image.
 pub struct UdifSource {
     file: Arc<dyn BlockSource>,
     len: u64,
     chunks: Vec<Chunk>,
     cache: Mutex<Cache>,
+    /// What [`UdifTarget`] needs to decide whether the image can be written.
+    fork: WriteFacts,
 }
 
 impl fmt::Debug for UdifSource {
@@ -241,6 +259,8 @@ struct Trailer {
     xml_offset: u64,
     xml_len: u64,
     sectors: u64,
+    /// The data fork or the whole image carries a checksum.
+    checksummed: bool,
 }
 
 impl Trailer {
@@ -364,6 +384,9 @@ impl Trailer {
             ));
         }
 
+        // Checksum types at 80 (data fork) and 352 (master); 0 is none.
+        let checksummed = u32_at(80) != 0 || u32_at(352) != 0;
+
         Ok(Self {
             at,
             data_offset,
@@ -371,6 +394,7 @@ impl Trailer {
             xml_offset,
             xml_len,
             sectors,
+            checksummed,
         })
     }
 }
@@ -392,6 +416,9 @@ struct TableBuilder<'a> {
     chunks: Vec<Chunk>,
     /// Entries seen so far, including those that describe no sectors.
     seen: u64,
+    /// A `mish` block carries a checksum or a data offset of its own.
+    mish_checksummed: bool,
+    mish_data_offset: bool,
 }
 
 impl TableBuilder<'_> {
@@ -417,6 +444,9 @@ impl TableBuilder<'_> {
         let first_sector = be_u64(mish, 8).unwrap_or(0);
         let block_sectors = be_u64(mish, 16).unwrap_or(0);
         let mish_data = be_u64(mish, 24).unwrap_or(0);
+        // Checksum type at 60 of the block; 0 is none.
+        self.mish_checksummed |= be_u32(mish, 60).unwrap_or(0) != 0;
+        self.mish_data_offset |= mish_data != 0;
         let count = be_u32(mish, 200).unwrap_or(0);
 
         let table_end = u64::from(count)
@@ -617,6 +647,8 @@ impl UdifSource {
             trailer: &trailer,
             chunks: Vec::new(),
             seen: 0,
+            mish_checksummed: false,
+            mish_data_offset: false,
         };
         for entry in blkx {
             let data = entry
@@ -631,14 +663,28 @@ impl UdifSource {
                 })?;
             builder.mish(data)?;
         }
+        let (mish_checksummed, mish_data_offset) =
+            (builder.mish_checksummed, builder.mish_data_offset);
         let chunks = builder.finish()?;
         drop(root);
 
+        let fork = WriteFacts {
+            data_offset: trailer.data_offset,
+            data_end: trailer.data_end,
+            xml: (
+                trailer.xml_offset,
+                trailer.xml_offset.saturating_add(trailer.xml_len),
+            ),
+            trailer_at: trailer.at,
+            checksummed: trailer.checksummed || mish_checksummed,
+            mish_data_offset,
+        };
         Ok(Self {
             file,
             len,
             chunks,
             cache: Mutex::new(Cache::default()),
+            fork,
         })
     }
 

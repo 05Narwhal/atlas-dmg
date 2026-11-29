@@ -444,8 +444,9 @@ impl TableBuilder<'_> {
         let first_sector = be_u64(mish, 8).unwrap_or(0);
         let block_sectors = be_u64(mish, 16).unwrap_or(0);
         let mish_data = be_u64(mish, 24).unwrap_or(0);
-        // Checksum type at 60 of the block; 0 is none.
-        self.mish_checksummed |= be_u32(mish, 60).unwrap_or(0) != 0;
+        // The block's checksum is 136 bytes at 64 (type, size, 128 bytes of
+        // data); its type is the first four, and 0 is none.
+        self.mish_checksummed |= be_u32(mish, 64).unwrap_or(0) != 0;
         self.mish_data_offset |= mish_data != 0;
         let count = be_u32(mish, 200).unwrap_or(0);
 

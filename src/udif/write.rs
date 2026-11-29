@@ -82,13 +82,15 @@ impl UdifTarget {
     /// [`UdifSource::new`] for a damaged or unsupported one.
     pub fn new(file: Arc<dyn BlockTarget>) -> Result<Self> {
         let as_source: Arc<dyn BlockSource> = file.clone();
-        let source = UdifSource::new(as_source)?;
-        let extents = raw_extents(&source, &source.fork)?;
-        Ok(Self {
-            file,
-            len: source.len,
-            extents,
-        })
+        let (len, extents) = layout(as_source)?;
+        Ok(Self { file, len, extents })
+    }
+
+    /// Reads `file` (an image opened read-only) and says whether
+    /// [`UdifTarget::new`] would accept it, with the same refusals. Opens
+    /// nothing for writing, so an app can ask before it takes a write handle.
+    pub fn check(file: Arc<dyn BlockSource>) -> Result<()> {
+        layout(file).map(|_| ())
     }
 
     /// Calls `piece(file offset, start in the caller's buffer, bytes)` for
@@ -123,6 +125,13 @@ impl UdifTarget {
         }
         Ok(())
     }
+}
+
+/// The disk length and extents of the image in `file`.
+fn layout(file: Arc<dyn BlockSource>) -> Result<(u64, Vec<Extent>)> {
+    let source = UdifSource::new(file)?;
+    let extents = raw_extents(&source, &source.fork)?;
+    Ok((source.len, extents))
 }
 
 /// The disk-to-file map of `source`, or the reason it cannot be written.
@@ -344,7 +353,7 @@ mod tests {
         }
         // A checksum in the mish block, and a mish data offset.
         let mut m = good.mishes[0].clone();
-        m[60..64].copy_from_slice(&2u32.to_be_bytes());
+        m[64..68].copy_from_slice(&2u32.to_be_bytes());
         assert!(refused(good.with_mishes(&[m])), "mish checksum");
         let mut m = good.mishes[0].clone();
         m[24..32].copy_from_slice(&512u64.to_be_bytes());

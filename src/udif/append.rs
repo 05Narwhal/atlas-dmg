@@ -1356,6 +1356,7 @@ impl BlockTarget for UdifWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::udif::is_udif;
     use crate::udif::tests::{Block, ChunkSpec, build, pattern};
     use atlas_fs_core::io::block::{MemSource, MemTarget};
 
@@ -1646,6 +1647,47 @@ mod tests {
         assert!(!w.facts().interrupted);
         // A file that ends in noise and has no earlier trailer is not an image.
         assert!(UdifSource::new(Arc::new(MemSource::new(vec![7u8; 4096]))).is_err());
+    }
+
+    #[test]
+    fn only_zeros_after_a_trailer_are_a_cut_off_save() {
+        let built = mixed();
+        let (mem, w) = writer(checked(&built));
+        // Two saves leave an older trailer inside the data fork.
+        w.write_at(0, b"one").unwrap();
+        w.flush().unwrap();
+        w.write_at(1000, b"two").unwrap();
+        w.flush().unwrap();
+        let good = mem.snapshot();
+        let k = good.len() - 512;
+        // Zeros after the last trailer: the last save, whole.
+        let mut zeros = good.clone();
+        zeros.resize(good.len() + 70_000, 0);
+        assert!(is_udif(&MemSource::new(zeros.clone())));
+        assert_eq!(
+            all(&UdifSource::new(Arc::new(MemSource::new(zeros))).unwrap()).len(),
+            60 * 512
+        );
+        // A damaged last trailer is not "a cut-off save": the reader and the
+        // writer refuse it, and the writer leaves the file alone.
+        for damage in [0usize, 4, 32, 224, 496] {
+            let mut bad = good.clone();
+            bad[k + damage] ^= 0x55;
+            if damage == 0 || damage == 32 || damage == 224 {
+                assert!(
+                    UdifSource::new(Arc::new(MemSource::new(bad.clone()))).is_err(),
+                    "{damage}"
+                );
+                let mem = Arc::new(MemTarget::new(bad.clone()));
+                assert!(UdifWriter::new(mem.clone()).is_err(), "{damage}");
+                assert_eq!(mem.snapshot(), bad);
+                assert_eq!(is_udif(&MemSource::new(bad)), damage != 0);
+            }
+        }
+        // Garbage after the trailer is refused whatever it is.
+        let mut junk = good.clone();
+        junk.extend_from_slice(&[0x11; 700]);
+        assert!(UdifSource::new(Arc::new(MemSource::new(junk))).is_err());
     }
 
     #[test]

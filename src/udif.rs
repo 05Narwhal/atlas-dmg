@@ -286,7 +286,7 @@ impl Trailer {
             )
         })?;
         match Self::read_at(file, at) {
-            Err(first @ Error::Corrupt(_)) => match find_trailer(file, at) {
+            Err(first @ Error::Corrupt(_)) => match find_trailer(file) {
                 Some(found) => Self::read_at(file, found).map_err(|_| first),
                 None => Err(first),
             },
@@ -419,39 +419,65 @@ impl Trailer {
     }
 }
 
-/// How far back from the end of a file [`find_trailer`] looks.
+/// How many zero bytes at the end of a file [`find_trailer`] looks past.
 const REPLAY_SCAN: u64 = 512 << 20;
 
-/// The file offset of the last intact `koly` trailer that starts before
-/// `before`, looking back at most [`REPLAY_SCAN`] bytes; `None` when there is
-/// none. A trailer is intact when it passes everything [`Trailer::read_at`]
-/// checks (its fork and property list lie before it).
-fn find_trailer(file: &dyn BlockSource, before: u64) -> Option<u64> {
+/// The trailer of an image whose last save was cut off while the file grew:
+/// the file ends in zeros, and the intact trailer of the image as it was
+/// ends where the zeros start (to within the zero bytes the trailer itself
+/// ends in). Returns its file offset.
+///
+/// This is the only state a save can leave behind that is not a trailer at
+/// the end, so it is the only one repaired: anything else at the end of the
+/// file, or no valid trailer there, finds nothing.
+fn find_trailer(file: &dyn BlockSource) -> Option<u64> {
     const WINDOW: u64 = 1 << 20;
-    let low = before.saturating_sub(REPLAY_SCAN);
-    let magic = KOLY.to_be_bytes();
-    let mut end = before;
-    // Bounded: `end` drops by at least one byte per pass and stops at `low`.
-    while end > low {
+    let len = file.len();
+    let low = len.saturating_sub(REPLAY_SCAN);
+    let mut end = len;
+    // Where the last byte that is not zero is. Bounded: `end` drops by at
+    // least one byte per pass and stops at `low`.
+    let nonzero_end = loop {
+        if end <= low {
+            return None;
+        }
         let start = end.saturating_sub(WINDOW).max(low);
-        let starts = usize::try_from(end.saturating_sub(start)).ok()?;
-        let read_end = end.saturating_add(3).min(file.len());
-        let len = usize::try_from(read_end.saturating_sub(start)).ok()?;
-        let mut buf = vec![0u8; len];
+        let mut buf = vec![0u8; usize::try_from(end.saturating_sub(start)).ok()?];
         file.read_at(start, &mut buf).ok()?;
-        for i in (0..starts).rev() {
-            let end_of_magic = i.checked_add(4)?;
-            if buf.get(i..end_of_magic) != Some(&magic[..]) {
-                continue;
-            }
-            let at = start.saturating_add(len64(i));
-            if Trailer::read_at(file, at).is_ok() {
-                return Some(at);
-            }
+        if let Some(i) = buf.iter().rposition(|&b| b != 0) {
+            break start.saturating_add(len64(i)).saturating_add(1);
         }
         end = start;
+    };
+    // The trailer holds that last byte: it starts in the 512 bytes before.
+    let first = nonzero_end.saturating_sub(TRAILER_LEN);
+    let mut buf = vec![0u8; usize::try_from(nonzero_end.saturating_sub(first)).ok()?];
+    file.read_at(first, &mut buf).ok()?;
+    let magic = KOLY.to_be_bytes();
+    for i in (0..buf.len()).rev() {
+        let end_of_magic = i.checked_add(4)?;
+        if buf.get(i..end_of_magic) != Some(&magic[..]) {
+            continue;
+        }
+        let at = first.saturating_add(len64(i));
+        if at.saturating_add(TRAILER_LEN) >= nonzero_end && Trailer::read_at(file, at).is_ok() {
+            return Some(at);
+        }
     }
     None
+}
+
+/// True when `file` is a UDIF image: it ends in a `koly` trailer, or in the
+/// zeros of a cut-off save that follow one (see [`UdifWriter`]).
+pub fn is_udif(file: &dyn BlockSource) -> bool {
+    let Some(at) = file.len().checked_sub(TRAILER_LEN) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    if file.read_at(at, &mut magic).is_ok() && magic == KOLY.to_be_bytes() {
+        return true;
+    }
+    find_trailer(file).is_some()
 }
 
 /// File offset of a chunk's stored data.

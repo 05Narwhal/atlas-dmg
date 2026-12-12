@@ -33,3 +33,10 @@ path = "fuzz_targets/plist.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "udif_write"
+path = "fuzz_targets/udif_write.rs"
+test = false
+doc = false
+bench = false

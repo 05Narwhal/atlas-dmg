@@ -5,7 +5,7 @@
 //! saves the input itself decides. Afterwards the file must still open for
 //! reading and show every write.
 //!
-//! Input: the whole image file; the writes come from its last bytes.
+//! Input: 48 bytes of script (eight writes of six bytes each), then the image file.
 
 #![no_main]
 
@@ -19,7 +19,11 @@ use libfuzzer_sys::fuzz_target;
 /// The most decoded bytes a fuzzed image may claim, so a save stays cheap.
 const MAX_DISK: u64 = 8 << 20;
 
-fuzz_target!(|data: &[u8]| {
+/// Bytes of script before the image.
+const SCRIPT: usize = 48;
+
+fuzz_target!(|input: &[u8]| {
+    let (script, data) = input.split_at(SCRIPT.min(input.len()));
     let mem = Arc::new(MemTarget::new(data.to_vec()));
     let Ok(writer) = UdifWriter::new(mem.clone()) else {
         return;
@@ -28,10 +32,9 @@ fuzz_target!(|data: &[u8]| {
     if len == 0 || len > MAX_DISK {
         return;
     }
-    let tail = data.get(data.len().saturating_sub(48)..).unwrap_or_default();
     let mut model: BTreeMap<u64, u8> = BTreeMap::new();
     let mut saved = true;
-    for t in tail.chunks_exact(6) {
+    for t in script.chunks_exact(6) {
         let at = (u64::from(u16::from_be_bytes([t[0], t[1]])) * 131 + u64::from(t[2])) % len;
         let n = (usize::from(u16::from_be_bytes([t[3], t[4]])) % 5000).min((len - at) as usize);
         let fill = t[5] | 1;

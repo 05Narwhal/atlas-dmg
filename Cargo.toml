@@ -14,7 +14,7 @@ authors = ["Julian A. Loy"]
 
 [features]
 # Image builders and test property lists, for crates that test against this one.
-test-util = ["dep:lzma-rs", "dep:lzfse_rust"]
+test-util = ["dep:lzma-rs"]
 
 [dependencies]
 atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core" }
@@ -28,14 +28,17 @@ bzip2 = "0.6"
 miniz_oxide = "0.8"
 # Encodes xz streams for the test image builder (`test-util` only).
 lzma-rs = { version = "0.3", optional = true }
-# Encodes LZFSE chunks for the test image builder (`test-util` only).
-lzfse_rust = { version = "0.2", optional = true }
+# LZFSE chunks, written when a changed chunk is stored again (MIT; the same
+# crate atlas-hfsplus uses).
+lzfse_rust = "0.2"
+# xz streams (ULMO chunks) written when a changed chunk is stored again. Pure
+# Rust, Apache-2.0, release 2026-11; atlas-squashfs uses the same crate.
+lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "xz", "encoder"] }
 
 [dev-dependencies]
 # Encodes xz streams for the test image builder.
 lzma-rs = "0.3"
-# Encodes LZFSE chunks for the test image builder.
-lzfse_rust = "0.2"
+atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core", features = ["testkit"] }
 
 [lints.rust]
 unsafe_code = "forbid"

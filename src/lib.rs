@@ -50,5 +50,6 @@
     )
 )]
 
+pub mod crc;
 pub mod plist;
 pub mod udif;

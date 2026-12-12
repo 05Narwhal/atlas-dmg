@@ -36,8 +36,10 @@ use atlas_fs_core::io::block::{BlockSource, check_range};
 use atlas_fs_core::io::file::FileSource;
 use atlas_hfsplus::compression::lzfse_decode;
 
+mod append;
 mod lzma;
 mod write;
+pub use append::{Facts, UdifWriter};
 pub use write::UdifTarget;
 
 /// Bytes per UDIF sector.
@@ -144,6 +146,9 @@ struct Chunk {
     /// Stored length in bytes.
     length: u64,
     codec: Codec,
+    /// An "ignore" chunk (type 2): sectors that are not part of the disk the
+    /// image describes, and that its checksums skip.
+    ignore: bool,
 }
 
 /// Decoded chunks, least recently used out.
@@ -264,6 +269,10 @@ struct Trailer {
 }
 
 impl Trailer {
+    /// The trailer at the end of the file; when the file does not end in one
+    /// (a save that was cut off while it grew the file), the last intact
+    /// trailer in the final [`REPLAY_SCAN`] bytes, which is the image as it
+    /// was before that save.
     fn read(file: &dyn BlockSource) -> Result<Self> {
         let file_len = file.len();
         let at = file_len.checked_sub(TRAILER_LEN).ok_or_else(|| {
@@ -276,6 +285,17 @@ impl Trailer {
                 },
             )
         })?;
+        match Self::read_at(file, at) {
+            Err(first @ Error::Corrupt(_)) => match find_trailer(file, at) {
+                Some(found) => Self::read_at(file, found).map_err(|_| first),
+                None => Err(first),
+            },
+            other => other,
+        }
+    }
+
+    /// The trailer whose 512 bytes start at `at`.
+    fn read_at(file: &dyn BlockSource, at: u64) -> Result<Self> {
         let mut b = [0u8; TRAILER_BYTES];
         file.read_at(at, &mut b)?;
         let u32_at = |off: usize| be_u32(&b, off).unwrap_or(0);
@@ -397,6 +417,41 @@ impl Trailer {
             checksummed,
         })
     }
+}
+
+/// How far back from the end of a file [`find_trailer`] looks.
+const REPLAY_SCAN: u64 = 512 << 20;
+
+/// The file offset of the last intact `koly` trailer that starts before
+/// `before`, looking back at most [`REPLAY_SCAN`] bytes; `None` when there is
+/// none. A trailer is intact when it passes everything [`Trailer::read_at`]
+/// checks (its fork and property list lie before it).
+fn find_trailer(file: &dyn BlockSource, before: u64) -> Option<u64> {
+    const WINDOW: u64 = 1 << 20;
+    let low = before.saturating_sub(REPLAY_SCAN);
+    let magic = KOLY.to_be_bytes();
+    let mut end = before;
+    // Bounded: `end` drops by at least one byte per pass and stops at `low`.
+    while end > low {
+        let start = end.saturating_sub(WINDOW).max(low);
+        let starts = usize::try_from(end.saturating_sub(start)).ok()?;
+        let read_end = end.saturating_add(3).min(file.len());
+        let len = usize::try_from(read_end.saturating_sub(start)).ok()?;
+        let mut buf = vec![0u8; len];
+        file.read_at(start, &mut buf).ok()?;
+        for i in (0..starts).rev() {
+            let end_of_magic = i.checked_add(4)?;
+            if buf.get(i..end_of_magic) != Some(&magic[..]) {
+                continue;
+            }
+            let at = start.saturating_add(len64(i));
+            if Trailer::read_at(file, at).is_ok() {
+                return Some(at);
+            }
+        }
+        end = start;
+    }
+    None
 }
 
 /// File offset of a chunk's stored data.
@@ -584,6 +639,7 @@ impl TableBuilder<'_> {
                 offset,
                 length,
                 codec,
+                ignore: chunk_type == kind::IGNORE,
             });
         }
         Ok(())

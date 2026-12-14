@@ -62,7 +62,7 @@ Guides and reference live at [disk-atlas.julianloy.com/docs](https://disk-atlas.
 
 ## Licence
 
-MPL-2.0 (see [LICENSE](LICENSE)). Releases before 26.1.1-a were published under other licences (MIT OR Apache-2.0, or GPL-3.0-or-later for 26.1.0-a) and stay under them.
+MPL-2.0 (see [LICENSE](LICENSE)). Releases before 26.1.1-a were published under MIT OR Apache-2.0 and stay under it.
 
 <!-- atlas-family -->
 ## The atlas family

@@ -1,9 +1,9 @@
 [package]
 name = "atlas-dmg"
-version = "26.1.0-a"
+version = "26.1.1-a"
 edition = "2024"
 rust-version = "1.88"
-license = "GPL-3.0-or-later"
+license = "MPL-2.0"
 description = "Read Apple disk images (UDIF .dmg): zlib, bzip2, LZFSE, LZMA and ADC chunks, plus a bounded property list parser."
 repository = "https://github.com/05Narwhal/atlas-dmg"
 documentation = "https://disk-atlas.julianloy.com/docs"
@@ -17,8 +17,8 @@ authors = ["Julian A. Loy"]
 test-util = ["dep:lzma-rs"]
 
 [dependencies]
-atlas-fs-core = { version = "26.1.0-a", path = "../atlas-fs-core" }
-atlas-hfsplus = { version = "26.1.0-a", path = "../atlas-hfsplus" }
+atlas-fs-core = { version = "26.1.1-a", path = "../atlas-fs-core" }
+atlas-hfsplus = { version = "26.1.1-a", path = "../atlas-hfsplus" }
 # Property lists (XML).
 quick-xml = "0.41"
 base64 = "0.22"
@@ -38,7 +38,7 @@ lzma-rust2 = { version = "0.26", default-features = false, features = ["std", "x
 [dev-dependencies]
 # Encodes xz streams for the test image builder.
 lzma-rs = "0.3"
-atlas-fs-core = { version = "26.1.0-a", path = "../atlas-fs-core", features = ["testkit"] }
+atlas-fs-core = { version = "26.1.1-a", path = "../atlas-fs-core", features = ["testkit"] }
 
 [lints.rust]
 unsafe_code = "forbid"

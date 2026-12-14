@@ -1,6 +1,6 @@
 [package]
 name = "atlas-dmg"
-version = "26.0.3-a"
+version = "26.1.0-a"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -18,7 +18,7 @@ test-util = ["dep:lzma-rs"]
 
 [dependencies]
 atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core" }
-atlas-hfsplus = { version = "26.0.3-a", path = "../atlas-hfsplus" }
+atlas-hfsplus = { version = "26.1.0-a", path = "../atlas-hfsplus" }
 # Property lists (XML).
 quick-xml = "0.41"
 base64 = "0.22"
